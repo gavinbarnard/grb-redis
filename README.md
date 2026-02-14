@@ -1,0 +1,1 @@
+Redis scale out deployment
