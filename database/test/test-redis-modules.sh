@@ -4,7 +4,9 @@
 # This script tests all required Redis Stack modules are properly loaded
 
 set -e
-
+ROOTDIR=$(dirname "$BASH_SOURCE")
+cd "$ROOTDIR"
+cd ..
 echo "Redis Modules Loading Test - Database Redis"
 echo "==========================================="
 
