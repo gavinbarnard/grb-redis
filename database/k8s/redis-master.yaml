@@ -1,0 +1,186 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: redis-database-config
+  namespace: $NAMESPACE
+data:
+  redis-master-host: "redis-database-master-service"
+  redis-master-port: "6379"
+  redis-replica-host: "redis-database-replica-service"
+  redis-replica-port: "6379"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-database-master-service
+  namespace: $NAMESPACE
+  labels:
+    app: redis-database-master
+    tier: database
+spec:
+  selector:
+    app: redis-database-master
+    role: master
+  ports:
+    - port: 6379
+      targetPort: 6379
+      name: redis
+  type: ClusterIP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis-database-master
+  namespace: $NAMESPACE
+  labels:
+    app: redis-database-master
+    tier: database
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: redis-database-master
+      role: master
+  template:
+    metadata:
+      labels:
+        app: redis-database-master
+        role: master
+        tier: database
+    spec:
+      containers:
+      - name: redis-master
+        image: localhost:32000/grb-redis/redis-ubuntu:8.2.1
+        ports:
+        - containerPort: 6379
+          name: redis
+        env:
+        - name: REDIS_ARGS
+          value: "--appendonly yes --save 900 1 --save 300 10 --save 60 10000"
+        command:
+        - redis-server
+        - --appendonly
+        - "yes"
+        - --dir
+        - "/data"
+        - --save
+        - "900"
+        - "1"
+        - --save
+        - "300"
+        - "10"
+        - --save
+        - "60"
+        - "10000"
+        - --protected-mode
+        - "no"
+        - --bind
+        - "0.0.0.0"
+        - --loadmodule
+        - "/usr/lib/redis/modules/redisearch.so"
+        - --loadmodule
+        - "/usr/lib/redis/modules/rejson.so"
+        - --loadmodule
+        - "/usr/lib/redis/modules/redisbloom.so"
+        - --loadmodule
+        - "/usr/lib/redis/modules/redistimeseries.so"
+        volumeMounts:
+        - name: redis-master-data
+          mountPath: /data
+        - name: redis-config
+          mountPath: /usr/local/etc/redis
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "250m"
+          limits:
+            memory: "2Gi"
+            cpu: "1000m"
+        livenessProbe:
+          exec:
+            command:
+            - redis-cli
+            - ping
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          exec:
+            command:
+            - redis-cli
+            - ping
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 101
+          runAsGroup: 102
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+      volumes:
+      - name: redis-master-data
+        persistentVolumeClaim:
+          claimName: redis-master-pvc
+      - name: redis-config
+        configMap:
+          name: redis-master-config
+          optional: true
+      securityContext:
+        fsGroup: 102
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: redis-master-pvc
+  namespace: $NAMESPACE
+  labels:
+    app: redis-database-master
+    tier: database
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 50Gi
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: redis-master-config
+  namespace: $NAMESPACE
+  labels:
+    app: redis-database-master
+    tier: database
+data:
+  redis.conf: |
+    # Redis Configuration for Master
+    # Network settings
+    bind 0.0.0.0
+    port 6379
+    tcp-backlog 511
+    tcp-keepalive 300
+    
+    # Memory settings
+    maxmemory-policy allkeys-lru
+    
+    # Persistence settings
+    save 900 1
+    save 300 10
+    save 60 10000
+    appendonly yes
+    appendfsync everysec
+    
+    # Security settings
+    protected-mode no
+    
+    # Performance settings
+    timeout 0
+    databases 16
+    
+    # Logging
+    loglevel notice

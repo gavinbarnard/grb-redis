@@ -1,0 +1,195 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-database-replica-service
+  namespace: $NAMESPACE
+  labels:
+    app: redis-database-replica
+    tier: database
+spec:
+  selector:
+    app: redis-database-replica
+    role: replica
+  ports:
+    - port: 6379
+      targetPort: 6379
+      name: redis
+  type: ClusterIP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis-database-replica
+  namespace: $NAMESPACE
+  labels:
+    app: redis-database-replica
+    tier: database
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: redis-database-replica
+      role: replica
+  template:
+    metadata:
+      labels:
+        app: redis-database-replica
+        role: replica
+        tier: database
+    spec:
+      containers:
+      - name: redis-replica
+        image: localhost:32000/grb-redis/redis-ubuntu:8.2.1
+        ports:
+        - containerPort: 6379
+          name: redis
+        command:
+        - redis-server
+        - --replicaof
+        - redis-database-master-service
+        - "6379"
+        - --replica-read-only
+        - "yes"
+        - --dir
+        - "/data"
+        - --protected-mode
+        - "no"
+        - --bind
+        - "0.0.0.0"
+        - --loadmodule
+        - "/usr/lib/redis/modules/redisearch.so"
+        - --loadmodule
+        - "/usr/lib/redis/modules/rejson.so"
+        - --loadmodule
+        - "/usr/lib/redis/modules/redisbloom.so"
+        - --loadmodule
+        - "/usr/lib/redis/modules/redistimeseries.so"
+        env:
+        - name: REDIS_MASTER_HOST
+          value: "redis-database-master-service"
+        - name: REDIS_MASTER_PORT
+          value: "6379"
+        volumeMounts:
+        - name: redis-replica-config
+          mountPath: /usr/local/etc/redis
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "150m"
+          limits:
+            memory: "1Gi"
+            cpu: "500m"
+        livenessProbe:
+          exec:
+            command:
+            - redis-cli
+            - ping
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          exec:
+            command:
+            - redis-cli
+            - ping
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 101
+          runAsGroup: 102
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+      volumes:
+      - name: redis-replica-config
+        configMap:
+          name: redis-replica-config
+      securityContext:
+        fsGroup: 102
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: redis-database-replica-hpa
+  namespace: $NAMESPACE
+  labels:
+    app: redis-database-replica
+    tier: database
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: redis-database-replica
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 60
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 70
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 60
+      policies:
+      - type: Percent
+        value: 50
+        periodSeconds: 30
+      - type: Pods
+        value: 2
+        periodSeconds: 30
+      selectPolicy: Max
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies:
+      - type: Percent
+        value: 25
+        periodSeconds: 60
+      selectPolicy: Min
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: redis-replica-config
+  namespace: $NAMESPACE
+  labels:
+    app: redis-database-replica
+    tier: database
+data:
+  redis.conf: |
+    # Redis Configuration for Read Replica
+    # Network settings
+    bind 0.0.0.0
+    port 6379
+    tcp-backlog 511
+    tcp-keepalive 300
+    
+    # Replica settings
+    replica-read-only yes
+    replica-serve-stale-data yes
+    replica-lazy-flush yes
+    
+    # Memory settings
+    maxmemory-policy allkeys-lru
+    
+    # Performance settings
+    timeout 0
+    databases 16
+    
+    # Logging
+    loglevel notice
+    
+    # Security settings
+    protected-mode no
