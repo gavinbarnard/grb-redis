@@ -8,9 +8,11 @@ set -e
 REGISTRY="${REGISTRY:-localhost:32000}"
 
 # Namespace for deployment; must be provided via REDIS_K8S_NAMESPACE env var
-NAMESPACE="${REDIS_K8S_NAMESPACE}"
+# Namespace for deployment; can be provided via REDIS_K8S_NAMESPACE or fall back to existing NAMESPACE env var
+NAMESPACE="${REDIS_K8S_NAMESPACE:-${NAMESPACE}}"
+export NAMESPACE
 if [ -z "$NAMESPACE" ]; then
-  echo "Error: REDIS_K8S_NAMESPACE environment variable is not set."
+  echo "Error: REDIS_K8S_NAMESPACE environment variable is not set and NAMESPACE is empty."
   exit 1
 fi
 
@@ -39,7 +41,7 @@ fi
 
 # Deploy database components in order
 echo "Deploying Redis Database Master..."
-sed "s|localhost:32000|$REGISTRY|g" k8s/redis-master.yaml | envsubst | kubectl apply -f -
+sed "s|localhost:32000|$REGISTRY|g" k8s/redis-master.yaml | envsubst | kubectl apply -n "$NAMESPACE" -f -
 
 echo "Waiting for Redis Database Master to be ready..."
 kubectl wait --for=condition=available --timeout=300s deployment/redis-database-master -n "$NAMESPACE"
